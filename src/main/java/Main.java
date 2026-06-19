@@ -37,20 +37,26 @@ public class Main {
             if (tokens[0].equals("exit")) {
                 break;
             }
+
             else if (tokens[0].equals("echo")) {
                 System.out.println(input.substring(5));
             }
+
             else if (tokens[0].equals("pwd")) {
                 System.out.println(currentDirectory.getCanonicalPath());
             }
+
             else if (tokens[0].equals("cd")) {
                 String dir = tokens[1];
-
                 File newDirectory;
 
-                if (new File(dir).isAbsolute()) {
+                if (dir.equals("~")) {
+                    newDirectory = new File(System.getenv("HOME"));
+                }
+                else if (new File(dir).isAbsolute()) {
                     newDirectory = new File(dir);
-                } else {
+                }
+                else {
                     newDirectory = new File(currentDirectory, dir);
                 }
 
@@ -60,6 +66,7 @@ public class Main {
                     System.out.println("cd: " + dir + ": No such file or directory");
                 }
             }
+
             else if (tokens[0].equals("type")) {
                 String command = tokens[1];
 
@@ -70,16 +77,19 @@ public class Main {
                         || command.equals("cd")) {
 
                     System.out.println(command + " is a shell builtin");
-                } else {
+                }
+                else {
                     String executable = findExecutable(command);
 
                     if (executable != null) {
                         System.out.println(command + " is " + executable);
-                    } else {
+                    }
+                    else {
                         System.out.println(command + ": not found");
                     }
                 }
             }
+
             else {
                 String executable = findExecutable(tokens[0]);
 
@@ -93,10 +103,12 @@ public class Main {
                                 .start();
 
                         process.waitFor();
+
                     } catch (IOException e) {
                         System.out.println(input + ": command not found");
                     }
-                } else {
+                }
+                else {
                     System.out.println(input + ": command not found");
                 }
             }
