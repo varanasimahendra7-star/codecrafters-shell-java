@@ -25,7 +25,6 @@ public class Main {
     }
 
     private static List<Job> backgroundJobs = new ArrayList<>();
-    private static int nextJobNumber = 1;
 
     public static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -82,7 +81,6 @@ public class Main {
         return tokens;
     }
 
-    // --- NEW: Unified Reaping Helper Method ---
     private static void checkAndReapJobs(PrintStream out, boolean printRunning) {
         int size = backgroundJobs.size();
         List<Job> completedJobs = new ArrayList<>();
@@ -119,7 +117,6 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
-            // --- 1. Automatic Reaping Before Prompt ---
             checkAndReapJobs(System.out, false);
 
             System.out.print("$ ");
@@ -280,7 +277,6 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                // --- 2. Jobs Builtin Reaping ---
                 checkAndReapJobs(out, true);
             }
 
@@ -326,8 +322,23 @@ public class Main {
 
                         Process process = pb.start();
                         
+                        // --- 3. New Dynamic ID Allocation & Sorted Insertion ---
                         if (isBackground) {
-                            System.out.println("[" + nextJobNumber + "] " + process.pid());
+                            int jobId = 1;
+                            int insertIndex = backgroundJobs.size();
+                            
+                            // Iterate through the existing list to find the lowest available gap
+                            for (int i = 0; i < backgroundJobs.size(); i++) {
+                                if (backgroundJobs.get(i).id == jobId) {
+                                    jobId++; // The ID is taken, increment and check the next one
+                                } else if (backgroundJobs.get(i).id > jobId) {
+                                    // We found a gap! Insert the new job here to keep the list sorted
+                                    insertIndex = i;
+                                    break;
+                                }
+                            }
+                            
+                            System.out.println("[" + jobId + "] " + process.pid());
                             
                             StringBuilder cmdBuilder = new StringBuilder();
                             for (int i = 0; i < tokens.size(); i++) {
@@ -336,8 +347,8 @@ public class Main {
                             }
                             cmdBuilder.append(" &");
                             
-                            backgroundJobs.add(new Job(nextJobNumber, process, cmdBuilder.toString()));
-                            nextJobNumber++;
+                            // Insert at the precise index to maintain sorted order
+                            backgroundJobs.add(insertIndex, new Job(jobId, process, cmdBuilder.toString()));
                         } else {
                             process.waitFor();
                         }
