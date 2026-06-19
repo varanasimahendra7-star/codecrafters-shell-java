@@ -8,7 +8,7 @@ import java.util.Scanner;
 
 public class Main {
 
-    private static String currentDirectory = System.getProperty("user.dir");
+    private static File currentDirectory = new File(System.getProperty("user.dir"));
 
     public static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -41,14 +41,21 @@ public class Main {
                 System.out.println(input.substring(5));
             }
             else if (tokens[0].equals("pwd")) {
-                System.out.println(currentDirectory);
+                System.out.println(currentDirectory.getCanonicalPath());
             }
             else if (tokens[0].equals("cd")) {
                 String dir = tokens[1];
-                File file = new File(dir);
 
-                if (file.exists() && file.isDirectory()) {
-                    currentDirectory = file.getAbsolutePath();
+                File newDirectory;
+
+                if (new File(dir).isAbsolute()) {
+                    newDirectory = new File(dir);
+                } else {
+                    newDirectory = new File(currentDirectory, dir);
+                }
+
+                if (newDirectory.exists() && newDirectory.isDirectory()) {
+                    currentDirectory = newDirectory.getCanonicalFile();
                 } else {
                     System.out.println("cd: " + dir + ": No such file or directory");
                 }
@@ -61,6 +68,7 @@ public class Main {
                         || command.equals("type")
                         || command.equals("pwd")
                         || command.equals("cd")) {
+
                     System.out.println(command + " is a shell builtin");
                 } else {
                     String executable = findExecutable(command);
@@ -80,7 +88,7 @@ public class Main {
                         List<String> command = Arrays.asList(tokens);
 
                         Process process = new ProcessBuilder(command)
-                                .directory(new File(currentDirectory))
+                                .directory(currentDirectory)
                                 .inheritIO()
                                 .start();
 
