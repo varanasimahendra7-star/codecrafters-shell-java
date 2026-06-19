@@ -83,6 +83,7 @@ public class Main {
 
             String redirectOutFile = null;
             String redirectErrFile = null;
+            boolean appendOut = false;
             List<String> tokens = new ArrayList<>();
 
             for (int i = 0; i < rawTokens.size(); i++) {
@@ -90,6 +91,13 @@ public class Main {
                 if (token.equals(">") || token.equals("1>")) {
                     if (i + 1 < rawTokens.size()) {
                         redirectOutFile = rawTokens.get(i + 1);
+                        appendOut = false;
+                        i++;
+                    }
+                } else if (token.equals(">>") || token.equals("1>>")) {
+                    if (i + 1 < rawTokens.size()) {
+                        redirectOutFile = rawTokens.get(i + 1);
+                        appendOut = true;
                         i++;
                     }
                 } else if (token.equals("2>")) {
@@ -118,7 +126,7 @@ public class Main {
                 if (outFile.getParentFile() != null) {
                     outFile.getParentFile().mkdirs();
                 }
-                out = new PrintStream(new FileOutputStream(outFile));
+                out = new PrintStream(new FileOutputStream(outFile, appendOut));
             }
 
             PrintStream err = System.err;
@@ -214,7 +222,12 @@ public class Main {
                             if (!outFile.isAbsolute()) {
                                 outFile = new File(currentDirectory, redirectOutFile);
                             }
-                            pb.redirectOutput(outFile);
+                            
+                            if (appendOut) {
+                                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(outFile));
+                            } else {
+                                pb.redirectOutput(outFile);
+                            }
                         } else {
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         }
