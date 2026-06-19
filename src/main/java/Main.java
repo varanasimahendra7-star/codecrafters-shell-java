@@ -200,7 +200,8 @@ public class Main {
                             || targetCommand.equals("exit")
                             || targetCommand.equals("type")
                             || targetCommand.equals("pwd")
-                            || targetCommand.equals("cd")) {
+                            || targetCommand.equals("cd")
+                            || targetCommand.equals("jobs")) {
 
                         out.println(targetCommand + " is a shell builtin");
                     }
@@ -215,6 +216,10 @@ public class Main {
                         }
                     }
                 }
+            }
+
+            else if (command.equals("jobs")) {
+                
             }
 
             else {
