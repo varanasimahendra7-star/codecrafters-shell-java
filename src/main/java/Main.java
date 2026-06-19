@@ -81,16 +81,21 @@ public class Main {
                 continue;
             }
 
-            // --- 1. Redirection Parsing Phase ---
-            String redirectFile = null;
+            String redirectOutFile = null;
+            String redirectErrFile = null;
             List<String> tokens = new ArrayList<>();
 
             for (int i = 0; i < rawTokens.size(); i++) {
                 String token = rawTokens.get(i);
                 if (token.equals(">") || token.equals("1>")) {
                     if (i + 1 < rawTokens.size()) {
-                        redirectFile = rawTokens.get(i + 1);
-                        i++; // Skip the filename so it is not treated as a command argument
+                        redirectOutFile = rawTokens.get(i + 1);
+                        i++;
+                    }
+                } else if (token.equals("2>")) {
+                    if (i + 1 < rawTokens.size()) {
+                        redirectErrFile = rawTokens.get(i + 1);
+                        i++;
                     }
                 } else {
                     tokens.add(token);
@@ -98,32 +103,40 @@ public class Main {
             }
 
             if (tokens.isEmpty()) {
-                continue; // Handles case where input was only "> file.txt"
+                continue;
             }
 
             String command = tokens.get(0);
 
-            // --- 2. Stream Setup (For Built-ins) ---
             PrintStream out = System.out;
-            if (redirectFile != null) {
-                // Ensure file paths are resolved relative to the shell's simulated working directory
-                File outFile = new File(redirectFile);
+            if (redirectOutFile != null) {
+                File outFile = new File(redirectOutFile);
                 if (!outFile.isAbsolute()) {
-                    outFile = new File(currentDirectory, redirectFile);
+                    outFile = new File(currentDirectory, redirectOutFile);
                 }
                 
-                // Create parent directories if they don't exist
                 if (outFile.getParentFile() != null) {
                     outFile.getParentFile().mkdirs();
                 }
-                
-                // FileOutputStream inherently creates the file or overwrites it
                 out = new PrintStream(new FileOutputStream(outFile));
             }
 
-            // --- 3. Command Execution Phase ---
+            PrintStream err = System.err;
+            if (redirectErrFile != null) {
+                File errFile = new File(redirectErrFile);
+                if (!errFile.isAbsolute()) {
+                    errFile = new File(currentDirectory, redirectErrFile);
+                }
+                
+                if (errFile.getParentFile() != null) {
+                    errFile.getParentFile().mkdirs();
+                }
+                err = new PrintStream(new FileOutputStream(errFile));
+            }
+
             if (command.equals("exit")) {
                 if (out != System.out) out.close();
+                if (err != System.err) err.close();
                 break;
             }
 
@@ -158,7 +171,6 @@ public class Main {
                         currentDirectory = newDirectory.getCanonicalFile();
                     }
                     else {
-                        // Errors always print to terminal (System.out/err), NOT the redirected file
                         System.out.println("cd: " + dir + ": No such file or directory");
                     }
                 }
@@ -183,7 +195,6 @@ public class Main {
                             out.println(targetCommand + " is " + executable);
                         }
                         else {
-                            // The 'not found' message in 'type' is treated as standard output in this shell context
                             out.println(targetCommand + ": not found");
                         }
                     }
@@ -191,7 +202,6 @@ public class Main {
             }
 
             else {
-                // --- External Command Execution ---
                 String executable = findExecutable(command);
 
                 if (executable != null) {
@@ -199,21 +209,27 @@ public class Main {
                         ProcessBuilder pb = new ProcessBuilder(tokens)
                                 .directory(currentDirectory);
 
-                        if (redirectFile != null) {
-                            File outFile = new File(redirectFile);
+                        if (redirectOutFile != null) {
+                            File outFile = new File(redirectOutFile);
                             if (!outFile.isAbsolute()) {
-                                outFile = new File(currentDirectory, redirectFile);
+                                outFile = new File(currentDirectory, redirectOutFile);
                             }
-                            // Route stdout to the file at the OS level
                             pb.redirectOutput(outFile);
-                            // CRITICAL: Keep stderr pointing to the terminal
-                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                            // Keep stdin pointing to the terminal
-                            pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                         } else {
-                            // No redirection, behave normally
-                            pb.inheritIO();
+                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         }
+
+                        if (redirectErrFile != null) {
+                            File errFile = new File(redirectErrFile);
+                            if (!errFile.isAbsolute()) {
+                                errFile = new File(currentDirectory, redirectErrFile);
+                            }
+                            pb.redirectError(errFile);
+                        } else {
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        }
+
+                        pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
 
                         Process process = pb.start();
                         process.waitFor();
@@ -223,14 +239,15 @@ public class Main {
                     }
                 }
                 else {
-                    // Shell-level errors always print to terminal
                     System.out.println(command + ": command not found");
                 }
             }
 
-            // --- 4. Cleanup ---
             if (out != System.out) {
                 out.close();
+            }
+            if (err != System.err) {
+                err.close();
             }
         }
     }
