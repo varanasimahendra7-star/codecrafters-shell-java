@@ -139,6 +139,161 @@ public class Main {
                 continue;
             }
 
+            // --- 1. Pipeline Interception ---
+            int pipeIndex = -1;
+            for (int i = 0; i < rawTokens.size(); i++) {
+                if (rawTokens.get(i).equals("|")) {
+                    pipeIndex = i;
+                    break;
+                }
+            }
+
+            if (pipeIndex != -1) {
+                List<String> leftTokens = rawTokens.subList(0, pipeIndex);
+                List<String> rightRawTokens = rawTokens.subList(pipeIndex + 1, rawTokens.size());
+
+                if (leftTokens.isEmpty() || rightRawTokens.isEmpty()) {
+                    continue; // Invalid pipe syntax
+                }
+
+                String redirectOutFile = null;
+                String redirectErrFile = null;
+                boolean appendOut = false;
+                boolean appendErr = false;
+                List<String> rightTokens = new ArrayList<>();
+
+                // Parse standard output/error redirection for the right-hand command
+                for (int i = 0; i < rightRawTokens.size(); i++) {
+                    String token = rightRawTokens.get(i);
+                    if (token.equals(">") || token.equals("1>")) {
+                        if (i + 1 < rightRawTokens.size()) {
+                            redirectOutFile = rightRawTokens.get(i + 1);
+                            appendOut = false;
+                            i++;
+                        }
+                    } else if (token.equals(">>") || token.equals("1>>")) {
+                        if (i + 1 < rightRawTokens.size()) {
+                            redirectOutFile = rightRawTokens.get(i + 1);
+                            appendOut = true;
+                            i++;
+                        }
+                    } else if (token.equals("2>")) {
+                        if (i + 1 < rightRawTokens.size()) {
+                            redirectErrFile = rightRawTokens.get(i + 1);
+                            appendErr = false;
+                            i++;
+                        }
+                    } else if (token.equals("2>>")) {
+                        if (i + 1 < rightRawTokens.size()) {
+                            redirectErrFile = rightRawTokens.get(i + 1);
+                            appendErr = true;
+                            i++;
+                        }
+                    } else {
+                        rightTokens.add(token);
+                    }
+                }
+
+                if (rightTokens.isEmpty()) continue;
+
+                String exec1 = findExecutable(leftTokens.get(0));
+                String exec2 = findExecutable(rightTokens.get(0));
+
+                if (exec1 == null) {
+                    System.out.println(leftTokens.get(0) + ": command not found");
+                    continue;
+                }
+                if (exec2 == null) {
+                    System.out.println(rightTokens.get(0) + ": command not found");
+                    continue;
+                }
+
+                ProcessBuilder pb1 = new ProcessBuilder(leftTokens).directory(currentDirectory);
+                ProcessBuilder pb2 = new ProcessBuilder(rightTokens).directory(currentDirectory);
+
+                pb1.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                pb1.redirectError(ProcessBuilder.Redirect.INHERIT);
+                pb2.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                if (redirectOutFile != null) {
+                    File outFile = new File(redirectOutFile);
+                    if (!outFile.isAbsolute()) outFile = new File(currentDirectory, redirectOutFile);
+                    if (outFile.getParentFile() != null) outFile.getParentFile().mkdirs();
+                    
+                    if (appendOut) {
+                        pb2.redirectOutput(ProcessBuilder.Redirect.appendTo(outFile));
+                    } else {
+                        pb2.redirectOutput(outFile);
+                    }
+                } else {
+                    pb2.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                }
+
+                if (redirectErrFile != null) {
+                    File errFile = new File(redirectErrFile);
+                    if (!errFile.isAbsolute()) errFile = new File(currentDirectory, redirectErrFile);
+                    if (errFile.getParentFile() != null) errFile.getParentFile().mkdirs();
+                    
+                    if (appendErr) {
+                        pb2.redirectError(ProcessBuilder.Redirect.appendTo(errFile));
+                    } else {
+                        pb2.redirectError(errFile);
+                    }
+                } else {
+                    pb2.redirectError(ProcessBuilder.Redirect.INHERIT);
+                }
+
+                try {
+                    List<ProcessBuilder> pbs = new ArrayList<>();
+                    pbs.add(pb1);
+                    pbs.add(pb2);
+                    
+                    // Java 9+ feature that handles the OS-level pipe connection automatically
+                    List<Process> processes = ProcessBuilder.startPipeline(pbs);
+                    
+                    Process firstProcess = processes.get(0);
+                    Process lastProcess = processes.get(processes.size() - 1);
+
+                    if (isBackground) {
+                        int jobId = 1;
+                        int insertIndex = backgroundJobs.size();
+                        for (int i = 0; i < backgroundJobs.size(); i++) {
+                            if (backgroundJobs.get(i).id == jobId) {
+                                jobId++;
+                            } else if (backgroundJobs.get(i).id > jobId) {
+                                insertIndex = i;
+                                break;
+                            }
+                        }
+                        
+                        System.out.println("[" + jobId + "] " + lastProcess.pid());
+                        
+                        StringBuilder cmdBuilder = new StringBuilder();
+                        cmdBuilder.append(String.join(" ", leftTokens)).append(" | ").append(String.join(" ", rightTokens)).append(" &");
+                        
+                        backgroundJobs.add(insertIndex, new Job(jobId, lastProcess, cmdBuilder.toString()));
+                    } else {
+                        // Crucial: Only wait for the LAST process in the pipeline to prevent hanging
+                        lastProcess.waitFor();
+                        
+                        // Spawn a daemon thread to wait for the first process to exit cleanly
+                        // This prevents 'tail' from becoming a permanent zombie process in the OS.
+                        Thread cleanup = new Thread(() -> {
+                            try {
+                                firstProcess.waitFor();
+                            } catch (Exception e) {}
+                        });
+                        cleanup.setDaemon(true);
+                        cleanup.start();
+                    }
+                } catch (Exception e) {
+                    System.out.println("Error executing pipeline: " + e.getMessage());
+                }
+
+                continue; // Skip the single-command logic and immediately prompt again
+            }
+
+            // --- 2. Single Command Parsing & Execution ---
             String redirectOutFile = null;
             String redirectErrFile = null;
             boolean appendOut = false;
@@ -322,17 +477,14 @@ public class Main {
 
                         Process process = pb.start();
                         
-                        // --- 3. New Dynamic ID Allocation & Sorted Insertion ---
                         if (isBackground) {
                             int jobId = 1;
                             int insertIndex = backgroundJobs.size();
                             
-                            // Iterate through the existing list to find the lowest available gap
                             for (int i = 0; i < backgroundJobs.size(); i++) {
                                 if (backgroundJobs.get(i).id == jobId) {
-                                    jobId++; // The ID is taken, increment and check the next one
+                                    jobId++;
                                 } else if (backgroundJobs.get(i).id > jobId) {
-                                    // We found a gap! Insert the new job here to keep the list sorted
                                     insertIndex = i;
                                     break;
                                 }
@@ -347,7 +499,6 @@ public class Main {
                             }
                             cmdBuilder.append(" &");
                             
-                            // Insert at the precise index to maintain sorted order
                             backgroundJobs.add(insertIndex, new Job(jobId, process, cmdBuilder.toString()));
                         } else {
                             process.waitFor();
