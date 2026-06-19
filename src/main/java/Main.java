@@ -28,19 +28,26 @@ public class Main {
     public static List<String> parseInput(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
+
         boolean inSingleQuotes = false;
+        boolean inDoubleQuotes = false;
 
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
 
-            if (c == '\'') {
+            if (c == '\'' && !inDoubleQuotes) {
                 inSingleQuotes = !inSingleQuotes;
-            } else if (Character.isWhitespace(c) && !inSingleQuotes) {
+            }
+            else if (c == '"' && !inSingleQuotes) {
+                inDoubleQuotes = !inDoubleQuotes;
+            }
+            else if (Character.isWhitespace(c) && !inSingleQuotes && !inDoubleQuotes) {
                 if (current.length() > 0) {
                     tokens.add(current.toString());
                     current.setLength(0);
                 }
-            } else {
+            }
+            else {
                 current.append(c);
             }
         }
@@ -87,15 +94,18 @@ public class Main {
 
                 if (dir.equals("~")) {
                     newDirectory = new File(System.getenv("HOME"));
-                } else if (new File(dir).isAbsolute()) {
+                }
+                else if (new File(dir).isAbsolute()) {
                     newDirectory = new File(dir);
-                } else {
+                }
+                else {
                     newDirectory = new File(currentDirectory, dir);
                 }
 
                 if (newDirectory.exists() && newDirectory.isDirectory()) {
                     currentDirectory = newDirectory.getCanonicalFile();
-                } else {
+                }
+                else {
                     System.out.println("cd: " + dir + ": No such file or directory");
                 }
             }
@@ -110,12 +120,14 @@ public class Main {
                         || command.equals("cd")) {
 
                     System.out.println(command + " is a shell builtin");
-                } else {
+                }
+                else {
                     String executable = findExecutable(command);
 
                     if (executable != null) {
                         System.out.println(command + " is " + executable);
-                    } else {
+                    }
+                    else {
                         System.out.println(command + ": not found");
                     }
                 }
@@ -132,11 +144,12 @@ public class Main {
                                 .start();
 
                         process.waitFor();
-
-                    } catch (IOException e) {
+                    }
+                    catch (IOException e) {
                         System.out.println(input + ": command not found");
                     }
-                } else {
+                }
+                else {
                     System.out.println(input + ": command not found");
                 }
             }
