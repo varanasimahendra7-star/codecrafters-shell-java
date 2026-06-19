@@ -12,6 +12,21 @@ public class Main {
 
     private static File currentDirectory = new File(System.getProperty("user.dir"));
 
+    private static class Job {
+        int id;
+        long pid;
+        String command;
+
+        public Job(int id, long pid, String command) {
+            this.id = id;
+            this.pid = pid;
+            this.command = command;
+        }
+    }
+
+    private static List<Job> backgroundJobs = new ArrayList<>();
+    private static int nextJobNumber = 1;
+
     public static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
         String[] dirs = pathEnv.split(File.pathSeparator);
@@ -81,15 +96,14 @@ public class Main {
                 continue;
             }
 
-            // --- 1. Background Job Check ---
             boolean isBackground = false;
             if (rawTokens.get(rawTokens.size() - 1).equals("&")) {
                 isBackground = true;
-                rawTokens.remove(rawTokens.size() - 1); // Remove '&' so it isn't parsed as a command argument
+                rawTokens.remove(rawTokens.size() - 1);
             }
 
             if (rawTokens.isEmpty()) {
-                continue; // Handles the case where the user just typed "&"
+                continue;
             }
 
             String redirectOutFile = null;
@@ -230,7 +244,9 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                // Empty implementation as required for the current stage
+                for (Job job : backgroundJobs) {
+                    out.printf("[%d]+  %-24s%s\n", job.id, "Running", job.command);
+                }
             }
 
             else {
@@ -275,11 +291,18 @@ public class Main {
 
                         Process process = pb.start();
                         
-                        // --- 2. Background Execution Logic ---
                         if (isBackground) {
-                            // Print to terminal natively (System.out)
-                            System.out.println("[1] " + process.pid());
-                            // Do NOT call process.waitFor(), allowing the loop to continue instantly
+                            System.out.println("[" + nextJobNumber + "] " + process.pid());
+                            
+                            StringBuilder cmdBuilder = new StringBuilder();
+                            for (int i = 0; i < tokens.size(); i++) {
+                                cmdBuilder.append(tokens.get(i));
+                                if (i < tokens.size() - 1) cmdBuilder.append(" ");
+                            }
+                            cmdBuilder.append(" &");
+                            
+                            backgroundJobs.add(new Job(nextJobNumber, process.pid(), cmdBuilder.toString()));
+                            nextJobNumber++;
                         } else {
                             process.waitFor();
                         }
