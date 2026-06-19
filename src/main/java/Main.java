@@ -82,10 +82,46 @@ public class Main {
         return tokens;
     }
 
+    // --- NEW: Unified Reaping Helper Method ---
+    private static void checkAndReapJobs(PrintStream out, boolean printRunning) {
+        int size = backgroundJobs.size();
+        List<Job> completedJobs = new ArrayList<>();
+
+        for (int i = 0; i < size; i++) {
+            Job job = backgroundJobs.get(i);
+            char marker = ' ';
+            
+            if (i == size - 1) {
+                marker = '+';
+            } else if (i == size - 2) {
+                marker = '-';
+            }
+            
+            if (job.process.isAlive()) {
+                if (printRunning) {
+                    out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Running", job.command);
+                }
+            } else {
+                String cleanCommand = job.command;
+                if (cleanCommand.endsWith(" &")) {
+                    cleanCommand = cleanCommand.substring(0, cleanCommand.length() - 2);
+                }
+                
+                out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Done", cleanCommand);
+                completedJobs.add(job);
+            }
+        }
+
+        backgroundJobs.removeAll(completedJobs);
+    }
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
+            // --- 1. Automatic Reaping Before Prompt ---
+            checkAndReapJobs(System.out, false);
+
             System.out.print("$ ");
             if (!scanner.hasNextLine()) break;
             String input = scanner.nextLine();
@@ -244,33 +280,8 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                int size = backgroundJobs.size();
-                List<Job> completedJobs = new ArrayList<>();
-
-                for (int i = 0; i < size; i++) {
-                    Job job = backgroundJobs.get(i);
-                    char marker = ' ';
-                    
-                    if (i == size - 1) {
-                        marker = '+';
-                    } else if (i == size - 2) {
-                        marker = '-';
-                    }
-                    
-                    if (job.process.isAlive()) {
-                        out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Running", job.command);
-                    } else {
-                        String cleanCommand = job.command;
-                        if (cleanCommand.endsWith(" &")) {
-                            cleanCommand = cleanCommand.substring(0, cleanCommand.length() - 2);
-                        }
-                        
-                        out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Done", cleanCommand);
-                        completedJobs.add(job);
-                    }
-                }
-
-                backgroundJobs.removeAll(completedJobs);
+                // --- 2. Jobs Builtin Reaping ---
+                checkAndReapJobs(out, true);
             }
 
             else {
