@@ -244,8 +244,18 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                for (Job job : backgroundJobs) {
-                    out.printf("[%d]+  %-24s%s\n", job.id, "Running", job.command);
+                int size = backgroundJobs.size();
+                for (int i = 0; i < size; i++) {
+                    Job job = backgroundJobs.get(i);
+                    char marker = ' ';
+                    
+                    if (i == size - 1) {
+                        marker = '+';
+                    } else if (i == size - 2) {
+                        marker = '-';
+                    }
+                    
+                    out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Running", job.command);
                 }
             }
 
