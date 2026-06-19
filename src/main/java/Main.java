@@ -14,7 +14,7 @@ public class Main {
 
     private static class Job {
         int id;
-        Process process; 
+        Process process;
         String command;
 
         public Job(int id, Process process, String command) {
@@ -257,11 +257,9 @@ public class Main {
                         marker = '-';
                     }
                     
-                    // --- Status Checking Logic ---
                     if (job.process.isAlive()) {
                         out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Running", job.command);
                     } else {
-                        // The process has finished. Strip the " &" from the command string.
                         String cleanCommand = job.command;
                         if (cleanCommand.endsWith(" &")) {
                             cleanCommand = cleanCommand.substring(0, cleanCommand.length() - 2);
@@ -272,7 +270,6 @@ public class Main {
                     }
                 }
 
-                // Remove the completed jobs from the list so they don't appear in future 'jobs' calls
                 backgroundJobs.removeAll(completedJobs);
             }
 
@@ -328,7 +325,6 @@ public class Main {
                             }
                             cmdBuilder.append(" &");
                             
-                            // We now save the 'process' object instead of just the PID
                             backgroundJobs.add(new Job(nextJobNumber, process, cmdBuilder.toString()));
                             nextJobNumber++;
                         } else {
