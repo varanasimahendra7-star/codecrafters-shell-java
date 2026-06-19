@@ -81,6 +81,17 @@ public class Main {
                 continue;
             }
 
+            // --- 1. Background Job Check ---
+            boolean isBackground = false;
+            if (rawTokens.get(rawTokens.size() - 1).equals("&")) {
+                isBackground = true;
+                rawTokens.remove(rawTokens.size() - 1); // Remove '&' so it isn't parsed as a command argument
+            }
+
+            if (rawTokens.isEmpty()) {
+                continue; // Handles the case where the user just typed "&"
+            }
+
             String redirectOutFile = null;
             String redirectErrFile = null;
             boolean appendOut = false;
@@ -219,7 +230,7 @@ public class Main {
             }
 
             else if (command.equals("jobs")) {
-                
+                // Empty implementation as required for the current stage
             }
 
             else {
@@ -263,7 +274,15 @@ public class Main {
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
 
                         Process process = pb.start();
-                        process.waitFor();
+                        
+                        // --- 2. Background Execution Logic ---
+                        if (isBackground) {
+                            // Print to terminal natively (System.out)
+                            System.out.println("[1] " + process.pid());
+                            // Do NOT call process.waitFor(), allowing the loop to continue instantly
+                        } else {
+                            process.waitFor();
+                        }
                     }
                     catch (IOException e) {
                         System.out.println(input + ": command not found");
