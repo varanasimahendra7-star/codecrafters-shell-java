@@ -14,12 +14,12 @@ public class Main {
 
     private static class Job {
         int id;
-        long pid;
+        Process process; 
         String command;
 
-        public Job(int id, long pid, String command) {
+        public Job(int id, Process process, String command) {
             this.id = id;
-            this.pid = pid;
+            this.process = process;
             this.command = command;
         }
     }
@@ -245,6 +245,8 @@ public class Main {
 
             else if (command.equals("jobs")) {
                 int size = backgroundJobs.size();
+                List<Job> completedJobs = new ArrayList<>();
+
                 for (int i = 0; i < size; i++) {
                     Job job = backgroundJobs.get(i);
                     char marker = ' ';
@@ -255,8 +257,23 @@ public class Main {
                         marker = '-';
                     }
                     
-                    out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Running", job.command);
+                    // --- Status Checking Logic ---
+                    if (job.process.isAlive()) {
+                        out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Running", job.command);
+                    } else {
+                        // The process has finished. Strip the " &" from the command string.
+                        String cleanCommand = job.command;
+                        if (cleanCommand.endsWith(" &")) {
+                            cleanCommand = cleanCommand.substring(0, cleanCommand.length() - 2);
+                        }
+                        
+                        out.printf("[%d]%c  %-24s%s\n", job.id, marker, "Done", cleanCommand);
+                        completedJobs.add(job);
+                    }
                 }
+
+                // Remove the completed jobs from the list so they don't appear in future 'jobs' calls
+                backgroundJobs.removeAll(completedJobs);
             }
 
             else {
@@ -311,7 +328,8 @@ public class Main {
                             }
                             cmdBuilder.append(" &");
                             
-                            backgroundJobs.add(new Job(nextJobNumber, process.pid(), cmdBuilder.toString()));
+                            // We now save the 'process' object instead of just the PID
+                            backgroundJobs.add(new Job(nextJobNumber, process, cmdBuilder.toString()));
                             nextJobNumber++;
                         } else {
                             process.waitFor();
