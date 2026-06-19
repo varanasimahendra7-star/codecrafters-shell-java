@@ -5,7 +5,6 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Scanner;
 
@@ -297,155 +296,205 @@ public class Main {
 
             if (rawTokens.isEmpty()) continue;
 
-            int pipeIndex = -1;
-            for (int i = 0; i < rawTokens.size(); i++) {
-                if (rawTokens.get(i).equals("|")) {
-                    pipeIndex = i;
-                    break;
+            // --- 1. N-Stage Pipeline Splitter ---
+            List<List<String>> pipeStages = new ArrayList<>();
+            List<String> currentStage = new ArrayList<>();
+            for (String token : rawTokens) {
+                if (token.equals("|")) {
+                    pipeStages.add(currentStage);
+                    currentStage = new ArrayList<>();
+                } else {
+                    currentStage.add(token);
                 }
             }
+            pipeStages.add(currentStage);
 
-            if (pipeIndex != -1) {
+            if (pipeStages.size() > 1) {
                 // --- PIPELINE EXECUTION ---
-                ParsedCommand leftCmd = parseCommand(rawTokens.subList(0, pipeIndex));
-                ParsedCommand rightCmd = parseCommand(rawTokens.subList(pipeIndex + 1, rawTokens.size()));
-
-                if (leftCmd.args.isEmpty() || rightCmd.args.isEmpty()) continue;
-
-                boolean leftBuiltin = isBuiltin(leftCmd.args.get(0));
-                boolean rightBuiltin = isBuiltin(rightCmd.args.get(0));
-
-                if (!leftBuiltin && !rightBuiltin) {
-                    // Ext | Ext
-                    String exec1 = findExecutable(leftCmd.args.get(0));
-                    String exec2 = findExecutable(rightCmd.args.get(0));
-                    
-                    if (exec1 == null) { System.out.println(leftCmd.args.get(0) + ": command not found"); continue; }
-                    if (exec2 == null) { System.out.println(rightCmd.args.get(0) + ": command not found"); continue; }
-
-                    ProcessBuilder pb1 = new ProcessBuilder(leftCmd.args).directory(currentDirectory);
-                    ProcessBuilder pb2 = new ProcessBuilder(rightCmd.args).directory(currentDirectory);
-
-                    configureProcessBuilder(pb1, leftCmd, true, false);
-                    configureProcessBuilder(pb2, rightCmd, false, true);
-
-                    List<Process> processes = ProcessBuilder.startPipeline(Arrays.asList(pb1, pb2));
-                    Process p1 = processes.get(0);
-                    Process p2 = processes.get(1);
-
-                    if (isBackground) {
-                        addBackgroundJob(p2, String.join(" ", leftCmd.args) + " | " + String.join(" ", rightCmd.args) + " &");
-                    } else {
-                        p2.waitFor();
-                        Thread cleanup = new Thread(() -> { try { p1.waitFor(); } catch (Exception e) {} });
-                        cleanup.setDaemon(true);
-                        cleanup.start();
-                    }
-
-                } else if (leftBuiltin && !rightBuiltin) {
-                    // Builtin | Ext
-                    String exec2 = findExecutable(rightCmd.args.get(0));
-                    if (exec2 == null) { System.out.println(rightCmd.args.get(0) + ": command not found"); continue; }
-
-                    ProcessBuilder pb2 = new ProcessBuilder(rightCmd.args).directory(currentDirectory);
-                    configureProcessBuilder(pb2, rightCmd, false, true);
-                    pb2.redirectInput(ProcessBuilder.Redirect.PIPE);
-
-                    Process p2 = pb2.start();
-
-                    PrintStream pipeOut = new PrintStream(p2.getOutputStream());
-                    PrintStream leftErr = getErrorStream(leftCmd);
-
-                    runBuiltin(leftCmd, pipeOut, leftErr);
-
-                    pipeOut.close(); 
-                    if (leftErr != System.err) leftErr.close();
-
-                    if (isBackground) {
-                        addBackgroundJob(p2, String.join(" ", leftCmd.args) + " | " + String.join(" ", rightCmd.args) + " &");
-                    } else {
-                        p2.waitFor();
-                    }
-
-                } else if (!leftBuiltin && rightBuiltin) {
-                    // Ext | Builtin
-                    String exec1 = findExecutable(leftCmd.args.get(0));
-                    if (exec1 == null) { System.out.println(leftCmd.args.get(0) + ": command not found"); continue; }
-
-                    ProcessBuilder pb1 = new ProcessBuilder(leftCmd.args).directory(currentDirectory);
-                    configureProcessBuilder(pb1, leftCmd, true, false);
-                    pb1.redirectOutput(ProcessBuilder.Redirect.PIPE);
-
-                    Process p1 = pb1.start();
-
-                    // Built-ins in our shell do not read stdin, so we close the pipe
-                    p1.getInputStream().close();
-
-                    PrintStream rightOut = getOutputStream(rightCmd);
-                    PrintStream rightErr = getErrorStream(rightCmd);
-
-                    runBuiltin(rightCmd, rightOut, rightErr);
-
-                    if (rightOut != System.out) rightOut.close();
-                    if (rightErr != System.err) rightErr.close();
-
-                    if (isBackground) {
-                        addBackgroundJob(p1, String.join(" ", leftCmd.args) + " | " + String.join(" ", rightCmd.args) + " &");
-                    } else {
-                        p1.waitFor();
-                    }
-
-                } else {
-                    // Builtin | Builtin
-                    PrintStream dummyOut = new PrintStream(new java.io.OutputStream() { public void write(int b) {} });
-                    PrintStream leftErr = getErrorStream(leftCmd);
-                    
-                    runBuiltin(leftCmd, dummyOut, leftErr);
-                    if (leftErr != System.err) leftErr.close();
-
-                    PrintStream rightOut = getOutputStream(rightCmd);
-                    PrintStream rightErr = getErrorStream(rightCmd);
-                    
-                    runBuiltin(rightCmd, rightOut, rightErr);
-                    
-                    if (rightOut != System.out) rightOut.close();
-                    if (rightErr != System.err) rightErr.close();
+                List<ParsedCommand> pipelineCmds = new ArrayList<>();
+                for (List<String> stageTokens : pipeStages) {
+                    pipelineCmds.add(parseCommand(stageTokens));
                 }
 
-            } else {
-                // --- SINGLE COMMAND EXECUTION ---
-                ParsedCommand cmd = parseCommand(rawTokens);
-                if (cmd.args.isEmpty()) continue;
+                // Protect against trailing/leading pipes (e.g. "echo hello | ")
+                boolean hasEmpty = false;
+                for (ParsedCommand c : pipelineCmds) {
+                    if (c.args.isEmpty()) hasEmpty = true;
+                }
+                if (hasEmpty) continue;
 
-                PrintStream out = getOutputStream(cmd);
-                PrintStream err = getErrorStream(cmd);
+                boolean hasBuiltin = false;
+                for (ParsedCommand c : pipelineCmds) {
+                    if (isBuiltin(c.args.get(0))) {
+                        hasBuiltin = true;
+                        break;
+                    }
+                }
 
-                if (isBuiltin(cmd.args.get(0))) {
-                    runBuiltin(cmd, out, err);
-                } else {
-                    String exec = findExecutable(cmd.args.get(0));
-                    if (exec == null) {
-                        System.out.println(cmd.args.get(0) + ": command not found");
-                    } else {
-                        ProcessBuilder pb = new ProcessBuilder(cmd.args).directory(currentDirectory);
-                        configureProcessBuilder(pb, cmd, true, true);
-                        
-                        try {
-                            Process process = pb.start();
-                            if (isBackground) {
-                                addBackgroundJob(process, String.join(" ", cmd.args) + " &");
-                            } else {
-                                process.waitFor();
-                            }
-                        } catch (IOException e) {
-                            System.out.println("Error executing command: " + e.getMessage());
+                if (!hasBuiltin) {
+                    // Scenario A: ALL EXTERNAL COMMANDS (N-Stage Pipeline)
+                    List<ProcessBuilder> pbs = new ArrayList<>();
+                    boolean abort = false;
+                    for (int i = 0; i < pipelineCmds.size(); i++) {
+                        ParsedCommand cmd = pipelineCmds.get(i);
+                        String exec = findExecutable(cmd.args.get(0));
+                        if (exec == null) {
+                            System.out.println(cmd.args.get(0) + ": command not found");
+                            abort = true;
+                            break;
                         }
+                        ProcessBuilder pb = new ProcessBuilder(cmd.args).directory(currentDirectory);
+                        boolean isFirst = (i == 0);
+                        boolean isLast = (i == pipelineCmds.size() - 1);
+                        
+                        // Crucial OS logic: Do NOT overwrite input/output streams for intermediate processes
+                        configureProcessBuilder(pb, cmd, isFirst, isLast);
+                        pbs.add(pb);
+                    }
+                    if (abort) continue;
+
+                    try {
+                        List<Process> processes = ProcessBuilder.startPipeline(pbs);
+                        Process lastProcess = processes.get(processes.size() - 1);
+
+                        if (isBackground) {
+                            StringBuilder sb = new StringBuilder();
+                            for (int i = 0; i < pipelineCmds.size(); i++) {
+                                sb.append(String.join(" ", pipelineCmds.get(i).args));
+                                if (i < pipelineCmds.size() - 1) sb.append(" | ");
+                            }
+                            sb.append(" &");
+                            addBackgroundJob(lastProcess, sb.toString());
+                        } else {
+                            // Only block the shell waiting for the final command in the chain
+                            lastProcess.waitFor();
+                            
+                            // Reaping daemons to prevent zombie processes for hanging upstream commands (like tail -f)
+                            for (int i = 0; i < processes.size() - 1; i++) {
+                                Process p = processes.get(i);
+                                Thread cleanup = new Thread(() -> { try { p.waitFor(); } catch (Exception e) {} });
+                                cleanup.setDaemon(true);
+                                cleanup.start();
+                            }
+                        }
+                    } catch (IOException e) {
+                        System.out.println("Error executing pipeline: " + e.getMessage());
+                    }
+
+                } else if (pipelineCmds.size() == 2) {
+                    // Scenario B: 2-STAGE PIPELINE WITH BUILT-IN (Preserving logic from Stage #ny9)
+                    ParsedCommand leftCmd = pipelineCmds.get(0);
+                    ParsedCommand rightCmd = pipelineCmds.get(1);
+                    boolean leftBuiltin = isBuiltin(leftCmd.args.get(0));
+                    boolean rightBuiltin = isBuiltin(rightCmd.args.get(0));
+
+                    try {
+                        if (leftBuiltin && !rightBuiltin) {
+                            String exec2 = findExecutable(rightCmd.args.get(0));
+                            if (exec2 == null) { System.out.println(rightCmd.args.get(0) + ": command not found"); continue; }
+
+                            ProcessBuilder pb2 = new ProcessBuilder(rightCmd.args).directory(currentDirectory);
+                            configureProcessBuilder(pb2, rightCmd, false, true);
+                            pb2.redirectInput(ProcessBuilder.Redirect.PIPE);
+
+                            Process p2 = pb2.start();
+
+                            PrintStream pipeOut = new PrintStream(p2.getOutputStream());
+                            PrintStream leftErr = getErrorStream(leftCmd);
+
+                            runBuiltin(leftCmd, pipeOut, leftErr);
+
+                            pipeOut.close(); 
+                            if (leftErr != System.err) leftErr.close();
+
+                            if (isBackground) {
+                                addBackgroundJob(p2, String.join(" ", leftCmd.args) + " | " + String.join(" ", rightCmd.args) + " &");
+                            } else {
+                                p2.waitFor();
+                            }
+
+                        } else if (!leftBuiltin && rightBuiltin) {
+                            String exec1 = findExecutable(leftCmd.args.get(0));
+                            if (exec1 == null) { System.out.println(leftCmd.args.get(0) + ": command not found"); continue; }
+
+                            ProcessBuilder pb1 = new ProcessBuilder(leftCmd.args).directory(currentDirectory);
+                            configureProcessBuilder(pb1, leftCmd, true, false);
+                            pb1.redirectOutput(ProcessBuilder.Redirect.PIPE);
+
+                            Process p1 = pb1.start();
+                            p1.getInputStream().close(); 
+
+                            PrintStream rightOut = getOutputStream(rightCmd);
+                            PrintStream rightErr = getErrorStream(rightCmd);
+
+                            runBuiltin(rightCmd, rightOut, rightErr);
+
+                            if (rightOut != System.out) rightOut.close();
+                            if (rightErr != System.err) rightErr.close();
+
+                            if (isBackground) {
+                                addBackgroundJob(p1, String.join(" ", leftCmd.args) + " | " + String.join(" ", rightCmd.args) + " &");
+                            } else {
+                                p1.waitFor();
+                            }
+
+                        } else {
+                            PrintStream dummyOut = new PrintStream(new java.io.OutputStream() { public void write(int b) {} });
+                            PrintStream leftErr = getErrorStream(leftCmd);
+                            
+                            runBuiltin(leftCmd, dummyOut, leftErr);
+                            if (leftErr != System.err) leftErr.close();
+
+                            PrintStream rightOut = getOutputStream(rightCmd);
+                            PrintStream rightErr = getErrorStream(rightCmd);
+                            
+                            runBuiltin(rightCmd, rightOut, rightErr);
+                            
+                            if (rightOut != System.out) rightOut.close();
+                            if (rightErr != System.err) rightErr.close();
+                        }
+                    } catch (Exception e) {
+                        System.out.println("Error executing pipeline: " + e.getMessage());
+                    }
+                } else {
+                    System.out.println("Multi-stage pipelines with built-ins are not supported.");
+                }
+                
+                continue;
+            }
+
+            // --- SINGLE COMMAND EXECUTION ---
+            ParsedCommand cmd = parseCommand(rawTokens);
+            if (cmd.args.isEmpty()) continue;
+
+            PrintStream out = getOutputStream(cmd);
+            PrintStream err = getErrorStream(cmd);
+
+            if (isBuiltin(cmd.args.get(0))) {
+                runBuiltin(cmd, out, err);
+            } else {
+                String exec = findExecutable(cmd.args.get(0));
+                if (exec == null) {
+                    System.out.println(cmd.args.get(0) + ": command not found");
+                } else {
+                    ProcessBuilder pb = new ProcessBuilder(cmd.args).directory(currentDirectory);
+                    configureProcessBuilder(pb, cmd, true, true);
+                    
+                    try {
+                        Process process = pb.start();
+                        if (isBackground) {
+                            addBackgroundJob(process, String.join(" ", cmd.args) + " &");
+                        } else {
+                            process.waitFor();
+                        }
+                    } catch (IOException e) {
+                        System.out.println("Error executing command: " + e.getMessage());
                     }
                 }
-
-                if (out != System.out) out.close();
-                if (err != System.err) err.close();
             }
+
+            if (out != System.out) out.close();
+            if (err != System.err) err.close();
         }
     }
 }
